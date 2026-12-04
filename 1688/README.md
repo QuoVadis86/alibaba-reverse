@@ -8,6 +8,7 @@
 - [Cookie、令牌与验证挑战](#cookie令牌与验证挑战)
 - [滑块校验：参数、模块与本地管线](docs/x5sec.md)
 - [Python SDK 使用](#python-sdk)
+- [CLI：供脚本和 AI 调用](#cli供脚本和-ai-调用)
 - [接口索引与目录结构](#接口路径和代码组织)
 - [真实请求与响应样例](samples/README.md)
 - [s.1688.com HAR 接口清单](docs/s-1688-har-interfaces.md)
@@ -143,6 +144,38 @@ with create_http_client() as http:
 所有 MTOP 接口返回 `MtopResponse[T]`，通过 `success`、`ret`、`data` 读取状态和业务数据，通过 `raw` 查看完整响应。商品详情将稳定的 `offerDetail`、`dataModel` 等外层整理为 `OfferDetailData`；动态商品字段和其他接口的响应暂保留为 JSON。
 
 `p_index.js` 和 `461.js` 中新确认的普通 MTOP 请求已按业务能力放入 `home`、`search`、`recommend`、`ai`、`trade`、`platform` 等模块。未确认字段的接口在所属模块用 `call(api, data)` 传入页面原始 JSON；完整清单和入口见 [PC 首页 JS MTOP 清单](docs/homepage-js-mtop.md)。
+
+## CLI：供脚本和 AI 调用
+
+CLI 将 SDK 的公开方法统一映射为 `<业务域>.<服务>.<方法>`，也暴露各业务组的原始 `call` 入口。`list` 和 `describe` 不发网络请求；先用它们发现 action 和参数 JSON Schema，再用 `call` 请求接口：
+
+```bash
+cd 1688
+./.venv/bin/mtop-1688 list --domain search
+./.venv/bin/mtop-1688 describe search.results.search_text
+./.venv/bin/mtop-1688 call search.results.search_text --args '{"query":{"keywords":"收纳盒","page_size":10}}'
+./.venv/bin/mtop-1688 call product.detail.get --args '{"offer_id":1025692729044}'
+```
+
+商品常用入口还包括 `product.sku.get`、`product.shipping.get` 和 `search.results.search_by_image`。例如用公开图片 URL 搜索相似商品，或用仓库样例商品查询运费：
+
+```bash
+./.venv/bin/mtop-1688 call search.results.search_by_image --args '{"image_source":"https://example.com/product.jpg","page_size":10}'
+./.venv/bin/mtop-1688 call product.shipping.get --args '{"query":{"offer_id":1025692729044,"seller_user_id":2222311704593,"send_address_code":"440106","receive_address_code":"440300","sku_id":"6036326669966","sku_weight":1,"seller_login_id":"广州润大建材厂","template_id":10693676}}'
+```
+
+`search_by_image` 也接受本地图片路径，会先上传图片再按返回的 imageId 搜索。
+
+参数顶层是方法参数名；例如 `search_text(query)` 需要 `{"query":{...}}`，`query` 的字段由 `describe` 返回。较长的参数可放入 UTF-8 JSON 文件，或通过标准输入传递：
+
+```bash
+./.venv/bin/mtop-1688 call search.results.search_text --args-file request.json
+echo '{"query":{"keywords":"收纳盒"}}' | ./.venv/bin/mtop-1688 call search.results.search_text --args-file -
+```
+
+原始业务组使用 `call`，接口名称可在对应 `describe` 的 `apis` 中查到。例如 `describe trade.cart.call` 会列出支持的 API、版本和请求方法；调用时传 `{"api":"...","data":{...}}`。这类接口的业务字段尚未建模，应按页面请求填写。部分 action 会改变账号数据或触发业务操作，调用前先查看接口用途。
+
+CLI 的标准输出始终是单个 JSON 值：`list` 输出数组，其余命令输出对象。正常响应包含 `success`、`ret`、`data`；MTOP 返回业务失败时仍输出响应，退出码为 2。参数或网络错误写入标准错误，格式为 `{"error":{"type":"...","message":"..."}}`，退出码为 1。登录态可用 `MTOP_COOKIE` 环境变量提供；不要把 Cookie 写进参数 JSON。旧的 `mtop-1688 <商品号>` SKU 快捷入口仍可使用。
 
 ## 接口路径和代码组织
 
